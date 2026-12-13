@@ -45,12 +45,12 @@ module Sweepers
     # today: the UTC date. dry_run: build and check everything, sign in and
     # write nothing. app_password: needed only to post.
     def run(today:, dry_run:, app_password: nil)
-      release = @http.get_json("#{@site}/release.json")
+      release = site_json('release.json')
       date = Date.iso8601(release.fetch('date'))
       return skipped("The live release is for #{date}, not today (#{today}), so there's nothing to post yet.") if date != today
 
       day = release.fetch('day_of_year')
-      leaf = @http.get_json("#{@site}/leaves/#{day}.json", not_found: :nil)
+      leaf = site_json("leaves/#{day}.json", not_found: :nil)
       return skipped("Today (#{date}, day #{day}) has no leaf, so there's nothing to post.") unless leaf
 
       post = Post.from_leaf(leaf.fetch('html'), date: date)
@@ -69,7 +69,7 @@ module Sweepers
     # release itself has stopped. Reads only public data; signs in to nothing.
     def check(now:)
       today = now.utc.to_date
-      release = @http.get_json("#{@site}/release.json")
+      release = site_json('release.json')
       date = Date.iso8601(release.fetch('date'))
       return missing("The live release is for #{date}, so no release has run since. Nothing can be posted until one does.") if date < today - 1
 
@@ -79,13 +79,22 @@ module Sweepers
       unposted = days.select { |day| @bluesky.posts_on(day).empty? && leaf?(day) }
       return Result.new(:ok, "@#{@bluesky.handle} posted every day checked (#{days.join(', ')}).", nil, nil) if unposted.empty?
 
-      missing("@#{@bluesky.handle} has no post for #{unposted.join(' or ')}, which has a leaf.")
+      leaves = unposted.one? ? 'which has a leaf' : 'which both have leaves'
+      missing("@#{@bluesky.handle} has no post for #{unposted.join(' or ')}, #{leaves}.")
     end
 
     private
 
+    # A JSON file from the live site, past the CDN's cache. Pages serves these
+    # with max-age=600, and a run that starts the moment a release deploys could
+    # otherwise read yesterday's release.json and skip (sweepers-editor#139).
+    # Each query string is cached separately, so a new one per second is fresh.
+    def site_json(path, not_found: :raise)
+      @http.get_json("#{@site}/#{path}", { fresh: Time.now.to_i }, not_found: not_found)
+    end
+
     def leaf?(date)
-      !@http.get_json("#{@site}/leaves/#{Calendar.day_of_year(date)}.json", not_found: :nil).nil?
+      !site_json("leaves/#{Calendar.day_of_year(date)}.json", not_found: :nil).nil?
     end
 
     def missing(message)
