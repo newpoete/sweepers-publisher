@@ -93,8 +93,11 @@ GitHub disables scheduled workflows in a public repo after **60 days with no rep
 ## Daily Bluesky post
 
 `.github/workflows/bluesky-post.yml` (**Bluesky Post**) posts today's leaf to [`@sweeperscalendar.com`](https://bsky.app/profile/sweeperscalendar.com) (sweepers-editor#124). It runs:
-- **every day at 12:30 UTC**, well after the 00:07 UTC release, when the UTC and Pacific dates are the same. GitHub has been starting this repo's scheduled runs about an hour late, so posts land around 5:30 PST (6:30 PDT);
+- **straight after each successful Release**, so the post follows the leaf however late GitHub starts the release (sweepers-editor#139). When the release runs on time, at about 00:07 UTC, the post lands the afternoon before in Pacific time;
+- **every day at 12:30 UTC**, in case a release's run didn't post. Since 2026-12-08 GitHub has started this repo's scheduled runs 10–17 hours late, which is why the release trigger was added;
 - **by hand**, as a **dry run** unless `dry_run` is set to false.
+
+**Bluesky Check** (`.github/workflows/bluesky-check.yml`) runs `bin/post --check-posted` every day at 22:00 UTC. It fails, so GitHub emails a failure notice, if yesterday or today (UTC) has a leaf but no post, or if no release has run since the day before yesterday. Bluesky Post's runs are green when they skip, so without it a missed day goes unnoticed.
 
 `bin/post` does the work. It reads the live site's `release.json` and today's `leaves/<day>.json`, so it posts only what the site already shows. It posts **at most once per UTC day**: if the account already has a post today, it skips and links that post. The post's text is the leaf as plain text, cut at a word break with "…" when it's over 300 graphemes. Its link card points to https://sweeperscalendar.com, titled "The Sweepers Calendar", with the entry's date as its description.
 
@@ -108,6 +111,7 @@ gh workflow disable bluesky-post.yml                      # pause posting (enabl
 
 bin/post --dry-run                                        # locally: show today's post, sign in to nothing
 bin/post --check-login                                    # locally: sign in and stop (asks for the app password)
+bin/post --check-posted                                   # locally: fail if a recent day with a leaf has no post
 ```
 
 **To replace a bad post,** delete it in Bluesky, then run with `dry_run=false` before 16:00 PST, while it's still the same UTC day. Re-running, pausing and rotating the app password are covered in [Sweepers Editor's `docs/social.md`](https://github.com/newpoete/sweepers-editor/blob/main/docs/social.md#the-daily-post) (that repo is private).
