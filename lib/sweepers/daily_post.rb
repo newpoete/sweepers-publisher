@@ -1,7 +1,9 @@
 # frozen_string_literal: true
 
 require 'date'
+require 'time'
 require_relative 'bluesky'
+require_relative 'calendar'
 require_relative 'http'
 require_relative 'post'
 
@@ -15,6 +17,8 @@ module Sweepers
   # - today has a leaf;
   # - the account has no post of its own dated today (deleting that post lets a
   #   re-run post again).
+  #
+  # #check finds days that went unposted, for the daily missed-post alert.
   class DailyPost
     SITE = 'https://sweeperscalendar.com'
     # The link card's image, a JPEG path, or nil for a card with no image. None for
@@ -22,6 +26,9 @@ module Sweepers
     # woodcut filled the card (sweepers-editor#130). A wide image may come later.
     CARD_IMAGE = nil
     CARD_IMAGE_TYPE = 'image/jpeg'
+    # How long after a release #check waits before expecting its post: the post
+    # runs straight after the release, so this only covers that run.
+    POST_GRACE = 3600 # seconds
 
     # status: :posted, :would_post (a dry run) or :skipped. post: the
     # Sweepers::Post, when there's a leaf. url: the post's bsky.app address,
@@ -54,7 +61,36 @@ module Sweepers
       publish(post, day, app_password)
     end
 
+    # Whether every recent day with a leaf was posted (sweepers-editor#139).
+    # Status :ok, or :missing with what's wrong. It looks at yesterday and today
+    # (UTC), so a check that GitHub starts up to a day late still sees the day
+    # it was meant for. Today counts only once its release has been live for
+    # POST_GRACE. A live release older than yesterday is :missing too: the
+    # release itself has stopped. Reads only public data; signs in to nothing.
+    def check(now:)
+      today = now.utc.to_date
+      release = @http.get_json("#{@site}/release.json")
+      date = Date.iso8601(release.fetch('date'))
+      return missing("The live release is for #{date}, so no release has run since. Nothing can be posted until one does.") if date < today - 1
+
+      released_at = Time.iso8601(release.fetch('released_at'))
+      days = [today - 1, today].select { |day| day <= date }
+      days.delete(today) if now - released_at < POST_GRACE
+      unposted = days.select { |day| @bluesky.posts_on(day).empty? && leaf?(day) }
+      return Result.new(:ok, "@#{@bluesky.handle} posted every day checked (#{days.join(', ')}).", nil, nil) if unposted.empty?
+
+      missing("@#{@bluesky.handle} has no post for #{unposted.join(' or ')}, which has a leaf.")
+    end
+
     private
+
+    def leaf?(date)
+      !@http.get_json("#{@site}/leaves/#{Calendar.day_of_year(date)}.json", not_found: :nil).nil?
+    end
+
+    def missing(message)
+      Result.new(:missing, message, nil, nil)
+    end
 
     def publish(post, day, app_password)
       raise Bluesky::Error, 'no app password given' if app_password.to_s.empty?

@@ -1,0 +1,47 @@
+name: Bluesky Check
+
+# Fails, so GitHub emails a failure notice, when a recent day with a leaf has no
+# post on @sweeperscalendar.com, or when the release has stopped
+# (sweepers-editor#139). Bluesky Post's runs are green when they skip, so
+# without this a missed day goes unnoticed, as Dec 9-12 2026 did.
+#
+# bin/post --check-posted looks at yesterday and today (UTC), so it still covers
+# the right day when GitHub starts it many hours late. It reads only public data
+# and needs no secret. To fix a missed day, see "Re-running" in sweepers-editor's
+# docs/social.md.
+
+on:
+  schedule:
+    # Late in the UTC day, well after the release and the 12:30 post.
+    - cron: '0 22 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # bin/post uses only Ruby's standard library, so no bundle install.
+      - uses: ruby/setup-ruby@b3aaceaef7e0ee231b499e7b5f49c03fc1d32199 # v1.338.0
+        with:
+          ruby-version: .ruby-version
+      - name: Check
+        shell: bash
+        env:
+          BLUESKY_HANDLE: ${{ vars.BLUESKY_HANDLE }}
+        run: |
+          set +e
+          bin/post --check-posted > "$RUNNER_TEMP/check.txt" 2>&1
+          status=$?
+          set -e
+          cat "$RUNNER_TEMP/check.txt"
+          if [ "$status" -ne 0 ]; then echo "::error::$(cat "$RUNNER_TEMP/check.txt")"; fi
+          {
+            echo '### Bluesky check'
+            echo
+            cat "$RUNNER_TEMP/check.txt"
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"

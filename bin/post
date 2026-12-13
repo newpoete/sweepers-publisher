@@ -7,6 +7,7 @@
 #   bin/post --dry-run       # show the post it would make; sign in to nothing, write nothing
 #   bin/post --check-login   # sign in with the app password and stop; posts nothing
 #   bin/post                 # post, if today's leaf is live and not yet posted
+#   bin/post --check-posted  # fail if yesterday or today has a leaf but no post
 #
 # BLUESKY_HANDLE is the account (default sweeperscalendar.com). BLUESKY_APP_PASSWORD
 # is its app password, from an Actions secret; never the account password. If it
@@ -14,7 +15,9 @@
 # it nor the session token is ever printed.
 #
 # Exit status: 0 when it posted, would post, or had good reason not to (the reason
-# is printed); 1 when something failed (network, sign-in, a rejected post).
+# is printed); 1 when something failed (network, sign-in, a rejected post). With
+# --check-posted, which signs in to nothing: 0 when every recent day with a leaf
+# was posted, 1 when one wasn't, or the release has stopped (sweepers-editor#139).
 
 require 'date'
 require 'io/console'
@@ -22,11 +25,12 @@ require 'optparse'
 require_relative '../lib/sweepers/bluesky'
 require_relative '../lib/sweepers/daily_post'
 
-options = { dry_run: false, check_login: false }
+options = { dry_run: false, check_login: false, check_posted: false }
 OptionParser.new do |o|
-  o.banner = 'Usage: bin/post [--dry-run | --check-login]'
+  o.banner = 'Usage: bin/post [--dry-run | --check-login | --check-posted]'
   o.on('--dry-run', 'Show the post it would make, and write nothing') { options[:dry_run] = true }
   o.on('--check-login', 'Sign in with the app password and stop') { options[:check_login] = true }
+  o.on('--check-posted', 'Fail if a recent day with a leaf has no post') { options[:check_posted] = true }
 end.parse!
 
 handle = ENV.fetch('BLUESKY_HANDLE', '').strip
@@ -46,6 +50,12 @@ begin
   if options[:check_login]
     session = bluesky.login(app_password.call)
     puts "Signed in as @#{session['handle']} (#{session['did']}). Nothing was posted."
+    exit
+  end
+
+  if options[:check_posted]
+    check = Sweepers::DailyPost.new(bluesky).check(now: Time.now.utc)
+    check.status == :ok ? puts(check.message) : abort(check.message)
     exit
   end
 

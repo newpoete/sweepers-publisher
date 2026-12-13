@@ -88,6 +88,89 @@ RSpec.describe Sweepers::DailyPost do
     end
   end
 
+  # sweepers-editor#139. "Now" is noon UTC on 2026-11-16 (day 321); yesterday is day 320.
+  describe '#check' do
+    context 'when yesterday and today were both posted' do
+      it 'is ok and lists the days it checked' do
+        result = check(feed('2026-11-15', '2026-11-16'), check_http)
+        expect(result.status).to eq(:ok)
+        expect(result.message).to eq('@sweeperscalendar.com posted every day checked (2026-11-15, 2026-11-16).')
+      end
+    end
+
+    context 'when today was released over an hour ago and not posted' do
+      it 'is missing today' do
+        result = check(feed('2026-11-15'), check_http)
+        expect(result.status).to eq(:missing)
+        expect(result.message).to eq('@sweeperscalendar.com has no post for 2026-11-16, which has a leaf.')
+      end
+    end
+
+    context 'when yesterday was not posted' do
+      it 'is missing yesterday, so a check started a day late still sees it' do
+        result = check(feed('2026-11-16'), check_http)
+        expect(result.status).to eq(:missing)
+        expect(result.message).to eq('@sweeperscalendar.com has no post for 2026-11-15, which has a leaf.')
+      end
+    end
+
+    context 'when today was released less than an hour ago' do
+      it "doesn't expect today's post yet" do
+        result = check(feed('2026-11-15'), check_http(released_at: '2026-11-16T11:30:00Z'))
+        expect(result.status).to eq(:ok)
+        expect(result.message).to eq('@sweeperscalendar.com posted every day checked (2026-11-15).')
+      end
+    end
+
+    context "when today's release hasn't run yet" do
+      it 'checks only yesterday' do
+        result = check(feed('2026-11-15'), check_http(date: '2026-11-15', released_at: '2026-11-15T14:00:00Z'))
+        expect(result.status).to eq(:ok)
+        expect(result.message).to include('(2026-11-15)')
+      end
+    end
+
+    context 'when an unposted day has no leaf' do
+      it "doesn't count it" do
+        result = check(feed('2026-11-15'), check_http(leaves: [320]))
+        expect(result.status).to eq(:ok)
+      end
+    end
+
+    context 'when the live release is older than yesterday' do
+      it 'is missing, because the release has stopped' do
+        result = check(feed, check_http(date: '2026-11-14', released_at: '2026-11-14T00:10:00Z'))
+        expect(result.status).to eq(:missing)
+        expect(result.message).to eq('The live release is for 2026-11-14, so no release has run since. ' \
+                                     'Nothing can be posted until one does.')
+      end
+    end
+  end
+
+  def check(bluesky, http)
+    described_class.new(bluesky, http: http).check(now: Time.utc(2026, 11, 16, 12))
+  end
+
+  # The live site for #check: release.json for a date and release time, and
+  # which of days 320 and 321 have leaves.
+  def check_http(date: '2026-11-16', released_at: '2026-11-16T00:10:00Z', leaves: [320, 321])
+    http = instance_double(Sweepers::HTTP)
+    allow(http).to receive(:get_json).with('https://sweeperscalendar.com/release.json')
+                                     .and_return('date' => date, 'released_at' => released_at)
+    [320, 321].each do |day|
+      allow(http).to receive(:get_json).with("https://sweeperscalendar.com/leaves/#{day}.json", not_found: :nil)
+                                       .and_return(leaves.include?(day) ? { 'day_of_year' => day } : nil)
+    end
+    http
+  end
+
+  # A Bluesky client whose account posted on the given ISO dates.
+  def feed(*posted)
+    bluesky = instance_double(Sweepers::Bluesky, handle: 'sweeperscalendar.com')
+    allow(bluesky).to receive(:posts_on) { |date| posted.include?(date.iso8601) ? [{ 'uri' => 'at://post' }] : [] }
+    bluesky
+  end
+
   # The live site for 2026-11-16 (day 321), with today's leaf or none.
   def site_http(leaf: { 'day_of_year' => 321, 'html' => "<p>All statement is overstatement.</p>\n" })
     http = instance_double(Sweepers::HTTP)
